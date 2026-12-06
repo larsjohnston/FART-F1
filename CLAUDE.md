@@ -174,6 +174,19 @@ realtime filters honour it). Defaults: `fart-f1` / `FART-F1` / `public`.
   All three columns (`quali_starts_at`, `quali_notified_at`, `race_tomorrow_notified_at`) live on
   `races` in both schemas (migrations 0014, 0015). Guarded by the same `CRON_SECRET` as `/api/cron`.
 
+## Official results re-check (autopilot step 2b)
+A race the autopilot has marked `complete` is normally left alone (Jolpica can serve stale results after a post-race penalty and would
+overwrite a manual fix). But a complete race can still hold **provisional** results — the OpenF1 order, or one entered by hand
+(`/api/results/manual`, status `Manual`) — so each tick `advanceSeason` also re-checks up to the 3 most recent complete races that
+still have `provisional = true` rows, via `syncRound(season, round, { officialOnly: true })`:
+- asks **only Jolpica** for the official classification (no OpenF1 order, no qualifying writes); until it posts, nothing is written;
+- when it posts, writes it and flips the rows to official (`provisional = false`), so the race drops out of the re-check on its own
+  and the "PRELIMINARY" banner goes away;
+- **never overwrites a hand-entered (`Manual`) result with a different order** — it leaves everything and logs "official order
+  differs from a manual entry" in the autopilot log, for the commissioner to review (use "Update race results" → confirm to force it).
+- **Manual correction rule:** to protect a fix from a stale Jolpica, either enter it via the manual endpoint (status `Manual`, which
+  is guarded as above) or, if you correct rows by SQL, set `provisional = false`. Pure picker in `lib/season/resync.ts` (tested).
+
 ## PWA (installable app)
 - Installable to the home screen on iOS + Android (Add to Home Screen / Install app), launches
   fullscreen. `app/manifest.ts` (standalone, portrait, theme `#0d1117`), branded icons generated

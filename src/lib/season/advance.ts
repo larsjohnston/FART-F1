@@ -3,6 +3,7 @@ import { syncCalendar, syncRound } from '@/lib/f1/sync'
 import { computeDraftOrder } from '@/lib/standings'
 import { sendToPlayers } from '@/lib/push/server'
 import { CURRENT_SEASON } from '@/lib/config'
+import { pickResyncRaces } from '@/lib/season/resync'
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const cityOf = (name: string) => name.replace(/\s+Grand Prix$/i, '')
@@ -164,6 +165,30 @@ export async function advanceSeason(today: string) {
       log.push(`sync R${r.round} skipped: ${errMsg(e)}`)
     }
   }
+
+  // 2b — a race that's already 'complete' but still holds PROVISIONAL results (the
+  //      OpenF1 order or a commissioner entry): keep asking Jolpica for the official
+  //      classification until it lands, then it flips to official and drops out of
+  //      this list on its own. Official-only mode never writes the OpenF1 order and
+  //      never overwrites a hand-entered result with a different one (see syncRound),
+  //      which is what the 'complete' skip above protects against.
+  const completeIds = races.filter((r) => r.status === 'complete').map((r) => r.id)
+  if (completeIds.length) {
+    const { data: prov } = await db
+      .from('results').select('race_id').eq('provisional', true).in('race_id', completeIds)
+    const toCheck = pickResyncRaces(races, new Set((prov ?? []).map((p) => p.race_id as string)))
+    for (const r of toCheck) {
+      try {
+        const out = await syncRound(CURRENT_SEASON, r.round, { officialOnly: true })
+        log.push(
+          out.wrote ? `official results for R${r.round} ${r.name} are in` : `R${r.round} ${r.name}: ${out.reason ?? 'no change'}`,
+        )
+      } catch (e) {
+        log.push(`official re-check R${r.round} skipped: ${errMsg(e)}`)
+      }
+    }
+  }
+
   races = await loadRaces() // re-read: statuses/dates may have changed
 
   // 3 — auto-complete any finished race that has results but isn't complete yet.
