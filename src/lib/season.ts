@@ -40,3 +40,16 @@ export function seasonChampions(
     .filter(r => r.points === top.points && (wins[r.id] ?? 0) === (wins[top.id] ?? 0))
     .map(r => r.id)
 }
+
+/** Ids in last place of the ranked table (the wooden spoon): the bottom row, plus
+ *  anyone level with it on BOTH points and weekly wins. */
+export function seasonLast(
+  ranked: { id: string; points: number }[],
+  wins: Record<string, number>,
+): string[] {
+  if (!ranked.length) return []
+  const last = ranked[ranked.length - 1]
+  return ranked
+    .filter(r => r.points === last.points && (wins[r.id] ?? 0) === (wins[last.id] ?? 0))
+    .map(r => r.id)
+}

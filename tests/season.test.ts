@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { weeklyWinsByPlayer, rankStandings, seasonChampions } from '@/lib/season'
+import { weeklyWinsByPlayer, rankStandings, seasonChampions, seasonLast } from '@/lib/season'
 
 const ids = ['a', 'b', 'c']
 const row = (id: string, points: number) => ({ id, points })
@@ -39,5 +39,25 @@ describe('seasonChampions', () => {
   })
   it('empty table has no champion', () => {
     expect(seasonChampions([], {})).toEqual([])
+  })
+})
+
+describe('seasonLast (wooden spoon)', () => {
+  it('level on points: the one with fewer weekly wins is last, alone', () => {
+    // FART A 2026: Tamags and Ned both on 1174; Tamags 9 wins, Ned 5.
+    const wins = { tup: 4, mendo: 6, tamags: 9, ned: 5 }
+    const ranked = rankStandings([row('tup', 1168), row('mendo', 1170), row('tamags', 1174), row('ned', 1174)], wins)
+    expect(ranked.map(r => r.id)).toEqual(['tup', 'mendo', 'tamags', 'ned'])
+    expect(seasonLast(ranked, wins)).toEqual(['ned'])
+  })
+  it('level on points AND wins at the bottom: the spoon is shared', () => {
+    const wins = { a: 5, b: 2, c: 2 }
+    expect(seasonLast(rankStandings([row('a', 10), row('b', 20), row('c', 20)], wins), wins).sort()).toEqual(['b', 'c'])
+  })
+  it('a clear last place holds it alone', () => {
+    expect(seasonLast([row('a', 10), row('b', 99)], { a: 0, b: 9 })).toEqual(['b'])
+  })
+  it('empty table has no last place', () => {
+    expect(seasonLast([], {})).toEqual([])
   })
 })
