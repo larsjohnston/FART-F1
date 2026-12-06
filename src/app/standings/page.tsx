@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { supabase } from '@/lib/supabase/client'
 import { scoreRace, addToCumulative, rankDraftedPoints } from '@/lib/scoring/score'
-import { championshipOrder } from '@/lib/standings'
+import { championshipRank } from '@/lib/standings'
 import { CURRENT_SEASON, SUPABASE_SCHEMA, SHOW_BEER_TAB, SHOW_PAYOUTS, WEEKLY_PAYOUTS } from '@/lib/config'
 import PlayerAvatar from '@/components/PlayerAvatar'
 import Loading from '@/components/Loading'
@@ -145,10 +145,9 @@ export default function StandingsPage() {
     const seasonRowById = new Map(
       Object.entries(cumulative).map(([id, points]) => [id, { id, name: nameById[id] ?? id, color: colorById[id] ?? '#888', photoUrl: photoById[id] ?? null, points, weeklyWins: weeklyWins[id] ?? 0, money: moneyById[id] ?? 0 }]),
     )
-    // Same tiebreak as the draft order (see championshipOrder), so a tie in the
-    // standings matches who actually drafts first.
-    const order = championshipOrder(
-      Object.entries(cumulative).map(([id, points]) => ({ id, points })),
+    // Level on points → most weekly wins (trophies) ranks higher; see championshipRank.
+    const order = championshipRank(
+      [...seasonRowById.values()].map(r => ({ id: r.id, points: r.points, weeklyWins: r.weeklyWins })),
       pl.map(p => p.id),
       Object.entries(beforeLatest).map(([id, points]) => ({ id, points })),
     )
@@ -268,6 +267,9 @@ export default function StandingsPage() {
     background: active ? 'var(--accent)' : 'var(--panel-2)', color: '#fff', fontWeight: 700,
   })
 
+  // Point totals shared by 2+ players — those rows get the * tiebreak note.
+  const tiedPoints = new Set(seasonRows.filter(r => seasonRows.some(o => o !== r && o.points === r.points)).map(r => r.points))
+
   return (
     <main style={{ padding: 16 }}>
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
@@ -314,11 +316,18 @@ export default function StandingsPage() {
                 {SHOW_PAYOUTS && (
                   <span style={{ fontWeight: 700, fontSize: 13, color: moneyColor(r.money), minWidth: 52, textAlign: 'right' }}>{fmtMoney(r.money)}</span>
                 )}
-                <span style={{ fontWeight: 700, minWidth: 36, textAlign: 'right' }}>{r.points}</span>
+                <span style={{ fontWeight: 700, minWidth: 36, textAlign: 'right' }}>
+                  {r.points}{tiedPoints.has(r.points) ? '*' : ''}
+                </span>
               </div>
             ))}
             {seasonRows.length === 0 && <p style={{ color: 'var(--muted)' }}>No completed races scored yet.</p>}
           </div>
+          {tiedPoints.size > 0 && (
+            <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 12, lineHeight: 1.5 }}>
+              * Level on points. The championship tiebreak is most weekly wins (🏆); if still level, whoever was ahead going into the latest week.
+            </p>
+          )}
         </>
       ) : weekOptions.length === 0 ? (
         <p style={{ color: 'var(--muted)' }}>No race data yet this season.</p>
