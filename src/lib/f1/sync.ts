@@ -14,8 +14,16 @@ const JOLPICA = 'https://api.jolpi.ca/ergast/f1'
 const OPENF1 = 'https://api.openf1.org/v1'
 
 async function getJSON(url: string) {
-  const res = await fetch(url, { cache: 'no-store' })
-  if (!res.ok) throw new Error(`fetch ${url} -> ${res.status}`)
+  const res = await fetch(url, {
+    cache: 'no-store',
+    headers: { Accept: 'application/json', 'User-Agent': 'fart-f1-pool/1.0' },
+  })
+  if (!res.ok) {
+    // Keep a snippet of the reply so a refusal (403 / rate limit / block page) is
+    // diagnosable from the commissioner screen instead of a bare status code.
+    const body = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 160)
+    throw new Error(`fetch ${url} -> ${res.status}${body ? ` (${body})` : ''}`)
+  }
   return res.json()
 }
 
@@ -77,8 +85,19 @@ export async function syncRound(season: number, round: number) {
   // in parallel instead of one after another cuts a multi-second sequential
   // chain down to roughly the slowest single call. Each keeps its own
   // try/catch and empty/null fallback exactly as before.
-  const [schedJson, qualiJson, resultsJson, openf1Raw, sessions] = await Promise.all([
-    getJSON(`${JOLPICA}/${season}/${round}.json`),
+  // The schedule fetch must not take the whole sync down with it: if Jolpica
+  // refuses or is unreachable (seen live: HTTP 403 on race day), keep the error
+  // and fall back to the race row we already have, so the OpenF1 provisional
+  // results / qualifying paths below still run.
+  const fetchSchedule = async () => {
+    try {
+      return { json: await getJSON(`${JOLPICA}/${season}/${round}.json`), error: null as unknown }
+    } catch (e) {
+      return { json: null, error: e }
+    }
+  }
+  const [sched, qualiJson, resultsJson, openf1Raw, sessions] = await Promise.all([
+    fetchSchedule(),
     fetchQualifying(season, round),
     fetchResults(season, round),
     fetchOpenF1Drivers(),
@@ -88,8 +107,19 @@ export async function syncRound(season: number, round: number) {
   // Race meta comes from the SCHEDULE endpoint — it exists as soon as the season
   // calendar is published, so a round that hasn't qualified yet still resolves
   // (instead of failing with a misleading "no race" error).
-  const raceMeta = schedJson.MRData.RaceTable.Races[0]
-  if (!raceMeta) throw new Error(`Round ${round} isn’t on the ${season} F1 calendar.`)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let raceMeta: any = sched.json?.MRData?.RaceTable?.Races?.[0]
+  let scheduleFromDb = false
+  if (!sched.json) {
+    const { data: known } = await db
+      .from('races').select('name,date').eq('season', season).eq('round', round).maybeSingle()
+    if (!known?.name) throw sched.error // never seen this round and Jolpica is out: nothing to go on
+    raceMeta = { raceName: known.name, date: known.date }
+    scheduleFromDb = true
+    console.warn(`schedule-fallback round=${round}: Jolpica schedule unavailable (${String(sched.error)}); using stored race row`)
+  } else if (!raceMeta) {
+    throw new Error(`Round ${round} isn’t on the ${season} F1 calendar.`)
+  }
 
   // OpenF1 supplies driver headshots + live livery colors, but it is cosmetic
   // and locks down to paid users *during a live session* (i.e. while the race is
@@ -315,7 +345,9 @@ export async function syncRound(season: number, round: number) {
   // back to OpenF1's provisional order — published at the flag — so standings
   // appear fast; the next sync overwrites it once the official result lands.
   const codeToId = Object.fromEntries(drivers.map((d) => [d.code, d.id]))
-  const numberToId = openF1NumberToId(openf1Raw, codeToId)
+  // Also map via the stored roster: when Jolpica returned nothing this run,
+  // `drivers` above is empty and the OpenF1 provisional order couldn't be matched.
+  const numberToId = { ...dbNumberToId, ...openF1NumberToId(openf1Raw, codeToId) }
   const provisionalRows = openf1MatchesRound ? parseOpenF1Results(openf1Result, numberToId) : []
 
   let writeRows: ReturnType<typeof parseResults> | null = null
@@ -349,6 +381,7 @@ export async function syncRound(season: number, round: number) {
     qualified: q.length > 0 && !hasDuplicatePositions,
     qualifyingRejected: q.length > 0 && hasDuplicatePositions,
     qualifyingLocked: qualiLocked,
+    scheduleFromDb,
     drivers: drivers.length,
   }
 }
