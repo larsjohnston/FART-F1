@@ -208,6 +208,16 @@ realtime filters honour it). Defaults: `fart-f1` / `FART-F1` / `public`.
   the card away) and reopened. Have the user force-quit before concluding a CSS fix didn't work —
   two of this project's "still broken" reports were just a stale launch snapshot of an earlier shell.
 
+## Auto-update for installed PWAs (no force-quit)
+iOS suspends/resumes an installed PWA instead of reloading it, so a new deploy never showed until the app was force-quit.
+`components/UpdateWatcher.tsx` (rendered in `layout.tsx`, a static flex child above the nav) fixes that: each build is stamped with
+`VERCEL_GIT_COMMIT_SHA` (`next.config.ts` → `NEXT_PUBLIC_BUILD_ID`), `GET /api/version` returns the live build, and the app compares
+it with its own on **resume** (`visibilitychange`/`pageshow`) — a newer build **reloads immediately** (the user hasn't touched
+anything yet) — and every 10 min while open, where it only shows a **"New version ready · Reload"** bar so a reload can't interrupt a
+pick. Loop guard: at most one auto-reload per 60 s (`sessionStorage`). No-op in local dev (`'dev'`). Pure logic in `lib/version.ts`
+(tested). **Only apps that already contain this code update themselves** — the first deploy that ships it still needs one manual
+force-quit on each installed phone.
+
 ## Push notifications (Web Push)
 - During a draft: **"🏁 You're on the clock"** to the next player + **"a pick was made"** to
   every other player. Works only on **installed PWAs** (iOS 16.4+ requires Add-to-Home-Screen),
