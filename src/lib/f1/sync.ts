@@ -76,7 +76,16 @@ async function fetchOpenF1Sessions(): Promise<any> {
   }
 }
 
-export async function syncRound(season: number, round: number) {
+/** Options for a sync run. `officialOnly` is for re-checking a race that is already
+ *  complete but still holds provisional results: it asks ONLY Jolpica for the official
+ *  classification, never writes the OpenF1 provisional order, never touches qualifying,
+ *  and — if the official order differs from a result the commissioner entered by hand
+ *  (status 'Manual') — leaves everything as is, so a stale Jolpica can't undo a manual
+ *  correction. Returns early (no writes) while Jolpica has no official results yet. */
+export interface SyncOptions { officialOnly?: boolean }
+
+export async function syncRound(season: number, round: number, opts: SyncOptions = {}) {
+  const officialOnly = !!opts.officialOnly
   const db = serverClient()
 
   // These five upstream fetches are all independent of each other (none needs
@@ -98,11 +107,15 @@ export async function syncRound(season: number, round: number) {
   }
   const [sched, qualiJson, resultsJson, openf1Raw, sessions] = await Promise.all([
     fetchSchedule(),
-    fetchQualifying(season, round),
+    officialOnly ? Promise.resolve(null) : fetchQualifying(season, round),
     fetchResults(season, round),
-    fetchOpenF1Drivers(),
-    fetchOpenF1Sessions(),
+    officialOnly ? Promise.resolve([]) : fetchOpenF1Drivers(),
+    officialOnly ? Promise.resolve(null) : fetchOpenF1Sessions(),
   ])
+  // Official-only re-check and Jolpica has nothing yet: nothing to do, no writes.
+  if (officialOnly && !resultsJson) {
+    return { officialOnly: true, official: false, wrote: false, reason: 'official results not posted yet' }
+  }
 
   // Race meta comes from the SCHEDULE endpoint — it exists as soon as the season
   // calendar is published, so a round that hasn't qualified yet still resolves
@@ -311,7 +324,7 @@ export async function syncRound(season: number, round: number) {
   // so without this the correction is silently replaced on the next tick
   // (confirmed live, round 21). While locked, leave the stored grid alone
   // entirely — no replace, no self-heal. Clear the column to resume syncing.
-  const qualiLocked = !!(raceRow as { quali_locked_at?: string | null }).quali_locked_at
+  const qualiLocked = officialOnly || !!(raceRow as { quali_locked_at?: string | null }).quali_locked_at
   if (qualiLocked) {
     console.log(`quali-sync round=${round} skipped: grid locked by manual correction`)
   } else if (q.length && !hasDuplicatePositions) {
@@ -359,6 +372,23 @@ export async function syncRound(season: number, round: number) {
     provisional = true
   }
 
+  // Official-only: never overwrite a result the commissioner entered by hand with a
+  // DIFFERENT order (Jolpica can be stale after a post-race penalty). If the official
+  // order matches — or there are no manual rows — write it, which also flips the rows
+  // to official (provisional=false). Otherwise leave everything and report it.
+  if (officialOnly && writeRows?.length) {
+    const { data: existing } = await db
+      .from('results').select('driver_id,finish_position,status').eq('race_id', raceId)
+    const officialPos = new Map(writeRows.map((r) => [r.driverId, r.finishPosition]))
+    const manualDiffers = (existing ?? []).some(
+      (e) => e.status === 'Manual' && officialPos.get(e.driver_id) !== e.finish_position,
+    )
+    if (manualDiffers) {
+      console.warn(`official-resync round=${round}: official order differs from a manual entry — left as is`)
+      return { officialOnly: true, official: true, wrote: false, reason: 'official order differs from a manual entry — review it on the Commissioner page' }
+    }
+  }
+
   if (writeRows?.length) {
     const { error: resErr } = await db.from('results').upsert(
       writeRows.map((r) => ({
@@ -377,6 +407,8 @@ export async function syncRound(season: number, round: number) {
   return {
     raceId,
     raced: !!writeRows?.length,
+    officialOnly,
+    wrote: !!writeRows?.length,
     provisional,
     qualified: q.length > 0 && !hasDuplicatePositions,
     qualifyingRejected: q.length > 0 && hasDuplicatePositions,
