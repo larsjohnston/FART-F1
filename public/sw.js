@@ -1,8 +1,8 @@
 // FART-F1 service worker. Deliberately conservative: it exists mainly to make
 // the app installable and to give a friendly offline page. It NEVER caches API
 // or Supabase responses, so live standings / drafts are always fresh.
-const VERSION = 'fart-f1-v1'
-const PRECACHE = ['/offline.html', '/icon-192.png', '/icon-512.png']
+const VERSION = 'fart-f1-v2'
+const PRECACHE = ['/offline.html', '/league-icon.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -25,8 +25,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'FART-F1'
   const options = {
     body: data.body || '',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/league-icon.png',
+    badge: '/league-icon.png',
     tag: data.tag || 'fart-f1',
     data: { url: data.url || '/draft' },
   }

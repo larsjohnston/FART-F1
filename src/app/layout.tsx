@@ -3,17 +3,22 @@ import type { Metadata, Viewport } from 'next'
 import BottomNav from '@/components/BottomNav'
 import ServiceWorker from '@/components/ServiceWorker'
 import UpdateWatcher from '@/components/UpdateWatcher'
+import { LEAGUE_SHORT_NAME, leagueIcon } from '@/lib/config'
 import { PlayerProvider } from '@/lib/players/context'
 
 // metadata.manifest is intentionally omitted — Next injects the manifest <link>
 // automatically from app/manifest.ts.
 export const metadata: Metadata = {
-  applicationName: 'FART-F1',
-  title: 'FART-F1',
+  applicationName: LEAGUE_SHORT_NAME,
+  title: LEAGUE_SHORT_NAME,
+  icons: {
+    icon: [{ url: leagueIcon('32'), sizes: '32x32', type: 'image/png' }, { url: leagueIcon('192'), sizes: '192x192', type: 'image/png' }],
+    apple: [{ url: leagueIcon('apple'), sizes: '180x180', type: 'image/png' }],
+  },
   description: 'Fantasy F1 draft pool',
   appleWebApp: {
     capable: true,
-    title: 'FART-F1',
+    title: LEAGUE_SHORT_NAME,
     statusBarStyle: 'black-translucent',
   },
   // Legacy iOS standalone flag (Next emits the modern `mobile-web-app-capable`;
