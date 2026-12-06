@@ -2,6 +2,7 @@ import './globals.css'
 import type { Metadata, Viewport } from 'next'
 import BottomNav from '@/components/BottomNav'
 import ServiceWorker from '@/components/ServiceWorker'
+import UpdateWatcher from '@/components/UpdateWatcher'
 import { PlayerProvider } from '@/lib/players/context'
 
 // metadata.manifest is intentionally omitted — Next injects the manifest <link>
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
           <PlayerProvider>{children}</PlayerProvider>
         </div>
+        <UpdateWatcher />
         <BottomNav />
         <ServiceWorker />
       </body>
