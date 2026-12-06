@@ -218,6 +218,21 @@ pick. Loop guard: at most one auto-reload per 60 s (`sessionStorage`). No-op in 
 (tested). **Only apps that already contain this code update themselves** — the first deploy that ships it still needs one manual
 force-quit on each installed phone.
 
+## History page (`/api/history`) — rules to keep
+- **Season rule:** lowest points wins; level on points → most weekly wins (trophies) that season (`lib/season.ts`: `weeklyWinsByPlayer`,
+  `rankStandings`, `seasonChampions`, `seasonLast`). Titles, the wooden spoon (donkey) and title margins all use it; only a tie on
+  points AND wins shares a title. The Championship page uses the same rule (`championshipRank` in `lib/standings.ts`).
+- **`CURRENT_SEASON` is computed live** (`liveSeasonBlock`); it is `complete` once every race on its calendar has status `complete`.
+  Past seasons come from `archive_race_points` and are always complete.
+- **⚠️ Before bumping `CURRENT_SEASON` to the next year, snapshot the finished season's live results into `archive_race_points`
+  (and `archive_picks`).** Otherwise it falls back to the archive, which for 2026 is partial (FART E stops at race 8, FART A has none)
+  and History would show a wrong 2026 champion/donkey or drop the season.
+- **PostgREST returns at most 1000 rows per request** and a plain `select` silently truncates. `archive_picks` has ~2000 rows, so
+  that table is read with `fetchAll` (paged). Season-scoped live queries stay under the cap (≈24 races × 22 drivers); anything that
+  reads a whole table must page.
+- Reads are batched (a handful of queries); never loop a query per race (that was the 6-9 s load). Query errors throw (500 JSON) — a
+  failed batch must not look like "no results".
+
 ## Push notifications (Web Push)
 - During a draft: **"🏁 You're on the clock"** to the next player + **"a pick was made"** to
   every other player. Works only on **installed PWAs** (iOS 16.4+ requires Add-to-Home-Screen),

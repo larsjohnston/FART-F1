@@ -12,15 +12,25 @@ import { weeklyWinsByPlayer, rankStandings, seasonChampions, seasonLast } from '
 async function fetchAll(db: any, table: string, columns: string, orderBy: string[]): Promise<any[]> {
   const PAGE = 1000
   const out: any[] = []
-  for (let from = 0; ; from += PAGE) {
+  for (let from = 0; ; ) {
     let q = db.from(table).select(columns)
     for (const col of orderBy) q = q.order(col, { ascending: true })
     const { data, error } = await q.range(from, from + PAGE - 1)
     if (error) throw new Error(`${table}: ${error.message}`)
-    out.push(...(data ?? []))
-    if (!data || data.length < PAGE) break
+    // Advance by what actually came back and stop only on an empty page, so a lower
+    // server-side max-rows can never silently truncate again.
+    if (!data || data.length === 0) break
+    out.push(...data)
+    from += data.length
   }
   return out
+}
+
+/** Throw on a failed query instead of treating `data: null` as "no rows" — a silent
+ *  failure here would drop every live race and still return a 200. */
+function must<T extends { error?: any }>(res: T, label: string): T {
+  if (res.error) throw new Error(`${label}: ${res.error.message ?? res.error}`)
+  return res
 }
 
 type SeasonBlock = { standings: any[]; races: { race_no: number; pts: Record<string, number> }[]; complete: boolean; wins?: Record<string, number> }
@@ -32,15 +42,11 @@ type SeasonBlock = { standings: any[]; races: { race_no: number; pts: Record<str
  *  race instead of the frozen spreadsheet import in archive_race_points. */
 async function liveSeasonBlock(db: any, pl: any[], season: number): Promise<SeasonBlock> {
   const [{ data: prior }, { data: seasonRaces }] = await Promise.all([
-    db.from('prior_race_points').select('round,player_id,points').eq('season', season),
-    db.from('races').select('id,round,status').eq('season', season),
+    db.from('prior_race_points').select('round,player_id,points').eq('season', season).then((r: any) => must(r, 'prior_race_points')),
+    db.from('races').select('id,round,status').eq('season', season).then((r: any) => must(r, 'races')),
   ])
   const roundByRace = new Map<string, number>((seasonRaces ?? []).map((r: any) => [r.id, Number(r.round)]))
-  const seasonRaceIds = (seasonRaces ?? []).map((r: any) => r.id)
-  const { data: resultRows } = seasonRaceIds.length
-    ? await db.from('results').select('race_id').in('race_id', seasonRaceIds)
-    : { data: [] as any[] }
-  const racesWithResults = [...new Set<string>((resultRows ?? []).map((r: any) => r.race_id as string))]
+  const seasonRaceIds = (seasonRaces ?? []).map((r: any) => r.id as string)
 
   // round -> { player_id -> points }
   const perRound = new Map<number, Record<string, number>>()
@@ -55,17 +61,21 @@ async function liveSeasonBlock(db: any, pl: any[], season: number): Promise<Seas
   // Batch-fetch every race's draft/picks/results in a handful of queries instead of
   // 3 sequential round-trips PER race (was ~70 in a row — the 6-9 s History load).
   // One season stays well under PostgREST's 1000-row cap (≈24 races × 22 drivers).
-  const [{ data: draftRows }, { data: resultRowsAll }] = racesWithResults.length
+  const [{ data: draftRows }, { data: resultRowsAll }] = seasonRaceIds.length
     ? await Promise.all([
-        db.from('drafts').select('id,race_id,historic').in('race_id', racesWithResults),
-        db.from('results').select('race_id,driver_id,finish_position').in('race_id', racesWithResults),
+        db.from('drafts').select('id,race_id,historic').in('race_id', seasonRaceIds).then((r: any) => must(r, 'drafts')),
+        db.from('results').select('race_id,driver_id,finish_position').in('race_id', seasonRaceIds).then((r: any) => must(r, 'results')),
       ])
     : [{ data: [] as any[] }, { data: [] as any[] }]
+  // Races that have any result rows (provisional or official).
+  const racesWithResults = [...new Set<string>((resultRowsAll ?? []).map((r: any) => r.race_id as string))]
   // historic rounds are covered by prior_race_points
   const liveDraftByRace = new Map<string, any>((draftRows ?? []).filter((d: any) => !d.historic).map((d: any) => [d.race_id, d]))
   const liveDraftIds = [...liveDraftByRace.values()].map((d: any) => d.id as string)
+  // Ordered by pick number so scoreRace sees picks in a deterministic order (it ranks
+  // drafted drivers with no result in pick order).
   const { data: pickRowsAll } = liveDraftIds.length
-    ? await db.from('picks').select('player_id,driver_id,draft_id').in('draft_id', liveDraftIds)
+    ? await db.from('picks').select('player_id,driver_id,draft_id').in('draft_id', liveDraftIds).order('overall', { ascending: true }).then((r: any) => must(r, 'picks'))
     : { data: [] as any[] }
   const picksByDraft = new Map<string, any[]>()
   for (const p of pickRowsAll ?? []) (picksByDraft.get(p.draft_id) ?? picksByDraft.set(p.draft_id, []).get(p.draft_id)!).push(p)
@@ -91,7 +101,9 @@ async function liveSeasonBlock(db: any, pl: any[], season: number): Promise<Seas
     .map(rn => ({ race_no: rn, pts: perRound.get(rn) as Record<string, number> }))
   // The season is complete once every race on its calendar is complete (the autopilot
   // marks a race complete when its results are in). Re-evaluated on every request, so
-  // it follows official corrections and rolls over to the next season on its own.
+  // it follows corrections. NOTE: this only covers CURRENT_SEASON. Before bumping
+  // CURRENT_SEASON to the next year, snapshot this season's live results into the
+  // archive tables, otherwise it falls back to the (partial) archive — see CLAUDE.md.
   const complete = (seasonRaces ?? []).length > 0 && (seasonRaces ?? []).every((r: any) => r.status === 'complete')
   return { standings, races, complete }
 }
@@ -101,10 +113,10 @@ async function liveSeasonBlock(db: any, pl: any[], season: number): Promise<Seas
  *  stats. Every draft for the season counts — including backfilled (historic)
  *  early rounds — since they're still real picks. */
 async function liveSeasonPicks(db: any, season: number): Promise<{ player_id: string; driver: string; finish: number | null }[]> {
-  const { data: races } = await db.from('races').select('id').eq('season', season)
+  const { data: races } = must(await db.from('races').select('id').eq('season', season), 'races')
   const raceIds = (races ?? []).map((r: any) => r.id as string)
   if (!raceIds.length) return []
-  const { data: drafts } = await db.from('drafts').select('id,race_id').in('race_id', raceIds)
+  const { data: drafts } = must(await db.from('drafts').select('id,race_id').in('race_id', raceIds), 'drafts')
   const draftIds = (drafts ?? []).map((d: any) => d.id as string)
   if (!draftIds.length) return []
   const [{ data: picks }, { data: drv }, { data: results }] = await Promise.all([
@@ -128,6 +140,14 @@ async function liveSeasonPicks(db: any, season: number): Promise<{ player_id: st
  *  season is computed live from results rather than the archive so it stays in
  *  sync with the latest race. */
 export async function GET() {
+  try {
+    return await buildHistory()
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: String(e?.message ?? e) }, { status: 500 })
+  }
+}
+
+async function buildHistory() {
   const db = serverClient()
   const [{ data: players }, rp, picks] = await Promise.all([
     db.from('players').select('id,name,color').order('sort_order'),
@@ -135,6 +155,9 @@ export async function GET() {
     fetchAll(db, 'archive_picks', 'season,player_id,driver,finish', ['id']),
   ])
   const pl = players ?? []
+  // Start the live-season picks query now; it doesn't depend on the season blocks below.
+  const livePicksP = liveSeasonPicks(db, CURRENT_SEASON)
+  livePicksP.catch(() => {}) // a rejection is still thrown at the `await` below; this just avoids an unhandled-rejection if something else fails first
   // Show every archived season plus the current one (which may have no archive rows yet).
   const seasons = [...new Set([...(rp ?? []).map(r => r.season), CURRENT_SEASON])].sort((a, b) => a - b)
 
@@ -184,7 +207,7 @@ export async function GET() {
   // current-season picks, so 2026 reflects the real draft rather than the frozen
   // spreadsheet import. Live driver names use the full "Given Family" form to line
   // up with the archive's spreadsheet driver names.
-  const livePicks = await liveSeasonPicks(db, CURRENT_SEASON)
+  const livePicks = await livePicksP
   const dc: Record<string, Record<string, number>> = {}            // player -> driver -> times picked
   const dfin: Record<string, Record<string, { count: number; sum: number }>> = {} // player -> driver -> finish tally
   const tallyPick = (pid: string, driver: string, finish: number | null) => {
