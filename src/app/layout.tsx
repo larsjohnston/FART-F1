@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from 'next'
 import BottomNav from '@/components/BottomNav'
 import ServiceWorker from '@/components/ServiceWorker'
 import UpdateWatcher from '@/components/UpdateWatcher'
+import IconNotice from '@/components/IconNotice'
 import { LEAGUE_SHORT_NAME, leagueIcon } from '@/lib/config'
 import { PlayerProvider } from '@/lib/players/context'
 
@@ -43,6 +44,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           can't detach during momentum scroll. paddingTop clears the status-bar
           notch; the nav clears the home indicator. See CLAUDE.md "BottomNav pinning". */}
       <body style={{ position: 'fixed', inset: 0, maxWidth: 520, margin: '0 auto', display: 'flex', flexDirection: 'column', overflow: 'hidden', paddingTop: 'env(safe-area-inset-top)' }}>
+        <IconNotice />
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
           <PlayerProvider>{children}</PlayerProvider>
         </div>
