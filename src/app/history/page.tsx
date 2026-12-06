@@ -8,7 +8,7 @@ interface CareerRow { id: string; name: string; color: string; points: number; t
 interface PInfo { id: string; name: string; color: string }
 interface Award { driver: string; count: number; avg: number }
 interface WeekRec extends PInfo { season: number; race_no: number; points: number }
-interface TitleRec { season: number; leader: PInfo; runnerUp: PInfo; margin: number }
+interface TitleRec { season: number; leader: PInfo; runnerUp: PInfo; margin: number; decidedOnWins?: boolean }
 interface Stats {
   weeklyWins: (PInfo & { wins: number })[]
   streaks: (PInfo & { streak: number })[]
@@ -159,7 +159,9 @@ export default function HistoryPage() {
                         <span><span style={{ fontWeight: 700 }}>Closest race</span> · {data.stats.titleClosest.season}</span>
                         <span style={{ color: 'var(--muted)' }}>
                           {data.stats.titleClosest.margin === 0
-                            ? `${data.stats.titleClosest.leader.name} & ${data.stats.titleClosest.runnerUp.name} tied`
+                            ? data.stats.titleClosest.decidedOnWins
+                              ? `${data.stats.titleClosest.leader.name} on weekly wins`
+                              : `${data.stats.titleClosest.leader.name} & ${data.stats.titleClosest.runnerUp.name} tied`
                             : `${data.stats.titleClosest.leader.name} by ${data.stats.titleClosest.margin}`}
                         </span>
                       </div>

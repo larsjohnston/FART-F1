@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server'
 import { serverClient } from '@/lib/supabase/server'
 import { CURRENT_SEASON } from '@/lib/config'
 import { scoreRace } from '@/lib/scoring/score'
+import { weeklyWinsByPlayer, rankStandings, seasonChampions } from '@/lib/season'
 
-type SeasonBlock = { standings: any[]; races: { race_no: number; pts: Record<string, number> }[]; complete: boolean }
+type SeasonBlock = { standings: any[]; races: { race_no: number; pts: Record<string, number> }[]; complete: boolean; wins?: Record<string, number> }
 
 /** Live, in-progress season block (current season): entered prior-race points
  *  plus every in-app race that has results stored — provisional or official —
@@ -121,6 +122,14 @@ export async function GET() {
     bySeason[s] = { standings, races, complete: true }
   }
 
+  // League rule: level on points → most weekly wins (trophies) ranks higher. Apply it
+  // to every season so tables, titles and title margins agree.
+  for (const s of seasons) {
+    const blk = bySeason[s]
+    blk.wins = weeklyWinsByPlayer(blk.races, pl.map(p => p.id))
+    blk.standings = rankStandings(blk.standings, blk.wins)
+  }
+
   // All-time: career totals + titles (completed seasons only) + favorite driver.
   const careerTot: Record<string, number> = {}
   const titles: Record<string, number> = {}
@@ -129,8 +138,8 @@ export async function GET() {
     const st = bySeason[s].standings
     for (const r of st) careerTot[r.id] += r.points
     if (bySeason[s].complete && st.length) {
-      const min = st[0].points
-      for (const r of st) if (r.points === min) titles[r.id] += 1
+      // Title goes to the top of the ranked table; only a tie on points AND weekly wins is shared.
+      for (const id of seasonChampions(st, bySeason[s].wins ?? {})) titles[id] += 1
     }
   }
   // Career picks: historical picks from the archive (past seasons) plus the live
@@ -213,7 +222,10 @@ export async function GET() {
     const max = Math.max(...blk.standings.map((r: any) => r.points))
     for (const r of blk.standings) if (r.points === max) donkeys[r.id] += 1
     const margin = blk.standings[1].points - blk.standings[0].points
-    const rec = { season: s, leader: pInfo(blk.standings[0].id), runnerUp: pInfo(blk.standings[1].id), margin }
+    // Level on points: the trophy tiebreak decided it unless weekly wins are level too.
+    const w = blk.wins ?? {}
+    const decidedOnWins = margin === 0 && (w[blk.standings[0].id] ?? 0) > (w[blk.standings[1].id] ?? 0)
+    const rec = { season: s, leader: pInfo(blk.standings[0].id), runnerUp: pInfo(blk.standings[1].id), margin, decidedOnWins }
     if (!titleBiggest || margin > titleBiggest.margin) titleBiggest = rec
     if (!titleClosest || margin < titleClosest.margin) titleClosest = rec
   }
