@@ -142,3 +142,25 @@ export function championshipOrder(
 ): string[] {
   return draftOrderFromStandings(standings, tiebreak, priorStandings).reverse()
 }
+
+/**
+ * League championship order, best-placed first. Points decide it (lower is
+ * better). Players level on points are ranked by MOST WEEKLY WINS (trophies)
+ * this season. If they are still level, fall back to `championshipOrder` (who
+ * was ahead going into the latest week, then the fixed player order).
+ */
+export function championshipRank(
+  rows: { id: string; points: number; weeklyWins: number }[],
+  tiebreak: string[],
+  priorStandings?: PoolStanding[],
+): string[] {
+  const fallback = new Map(
+    championshipOrder(rows.map(r => ({ id: r.id, points: r.points })), tiebreak, priorStandings).map((id, i) => [id, i]),
+  )
+  return [...rows]
+    .sort((a, b) =>
+      a.points - b.points ||
+      b.weeklyWins - a.weeklyWins ||
+      ((fallback.get(a.id) ?? 0) - (fallback.get(b.id) ?? 0)))
+    .map(r => r.id)
+}

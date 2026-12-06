@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 // load. The function under test is pure, so stub the client out.
 vi.mock('@/lib/supabase/client', () => ({ supabase: {} }))
 
-import { draftOrderFromStandings, championshipOrder } from '@/lib/standings'
+import { draftOrderFromStandings, championshipOrder, championshipRank } from '@/lib/standings'
 
 const s = (id: string, points: number) => ({ id, points })
 const tiebreak = ['a', 'b', 'c', 'd']
@@ -85,5 +85,30 @@ describe('championshipOrder', () => {
 
   it('ranks the better points total higher regardless of the tiebreak', () => {
     expect(championshipOrder([s('a', 10), s('b', 20)], ['a', 'b'])).toEqual(['a', 'b'])
+  })
+})
+
+describe('championshipRank (most weekly wins breaks a points tie)', () => {
+  const r = (id: string, points: number, weeklyWins: number) => ({ id, points, weeklyWins })
+  const tie = ['spenny', 'shulks', 'lats', 'horny']
+
+  it('FART E final: Spenny and Lats level on 996, Lats has more trophies so ranks first', () => {
+    const rows = [r('spenny', 996, 3), r('lats', 996, 6), r('horny', 998, 4), r('shulks', 1000, 6)]
+    expect(championshipRank(rows, tie)).toEqual(['lats', 'spenny', 'horny', 'shulks'])
+  })
+
+  it('FART A: Tamags (9 wins) ranks above Ned (5) when level on 1174', () => {
+    const rows = [r('tup', 1168, 4), r('mendo', 1170, 6), r('tamags', 1174, 9), r('ned', 1174, 5)]
+    expect(championshipRank(rows, ['tamags', 'ned', 'tup', 'mendo'])).toEqual(['tup', 'mendo', 'tamags', 'ned'])
+  })
+
+  it('points still beat trophies', () => {
+    expect(championshipRank([r('a', 100, 0), r('b', 101, 9)], ['a', 'b'])).toEqual(['a', 'b'])
+  })
+
+  it('level on points AND trophies falls back to who was ahead going into the latest week', () => {
+    const rows = [r('a', 50, 2), r('b', 50, 2)]
+    const prior = [{ id: 'a', points: 40 }, { id: 'b', points: 45 }] // a was ahead (fewer points)
+    expect(championshipRank(rows, ['a', 'b'], prior)).toEqual(['a', 'b'])
   })
 })
