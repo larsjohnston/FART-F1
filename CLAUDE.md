@@ -237,9 +237,12 @@ force-quit on each installed phone.
   points AND wins shares a title. The Championship page uses the same rule (`championshipRank` in `lib/standings.ts`).
 - **`CURRENT_SEASON` is computed live** (`liveSeasonBlock`); it is `complete` once every race on its calendar has status `complete`.
   Past seasons come from `archive_race_points` and are always complete.
-- **⚠️ Before bumping `CURRENT_SEASON` to the next year, snapshot the finished season's live results into `archive_race_points`
-  (and `archive_picks`).** Otherwise it falls back to the archive, which for 2026 is partial (FART E stops at race 8, FART A has none)
-  and History would show a wrong 2026 champion/donkey or drop the season.
+- **⚠️ Before bumping `CURRENT_SEASON` to the next year, make sure the finished season is snapshotted into `archive_race_points`
+  and `archive_picks`** (otherwise History would fall back to a partial/empty archive and show a wrong champion/donkey or drop the
+  season). **2026 was snapshotted on 2026-12-06** (both leagues; totals verified equal to the live Standings; the old partial FART E
+  rows were copied to `public.archive_*_bak_20261206`, RLS on — safe to drop). The Abu Dhabi results were still provisional then, so
+  **re-run `supabase/snapshot-season.sql` (replace `SCHEMA`/`SEASON`) once the official results have posted if they changed anything,
+  and before bumping.** The script mirrors `liveSeasonBlock`, so the archived totals must equal the live Standings.
 - **PostgREST returns at most 1000 rows per request** and a plain `select` silently truncates. `archive_picks` has ~2000 rows, so
   that table is read with `fetchAll` (paged). Season-scoped live queries stay under the cap (≈24 races × 22 drivers); anything that
   reads a whole table must page.
