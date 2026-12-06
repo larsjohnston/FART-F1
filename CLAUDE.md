@@ -221,6 +221,12 @@ still have `provisional = true` rows, via `syncRound(season, round, { officialOn
   the card away) and reopened. Have the user force-quit before concluding a CSS fix didn't work —
   two of this project's "still broken" reports were just a stale launch snapshot of an earlier shell.
 
+## Per-league home-screen icon
+Spider-in-a-helmet icon with **FART E** / **FART A** on the hood: `public/icons/{e,a}-{32,192,512,apple,maskable}.png`.
+`LEAGUE_LETTER` (`lib/config.ts`) picks the set — `a` when `NEXT_PUBLIC_SUPABASE_SCHEMA=fart_a` or the league id/name says "fart a", else `e`.
+Used by `app/manifest.ts` (name/short_name too) and `metadata.icons`/`appleWebApp.title` in `layout.tsx`; `/league-icon.png` redirects to this
+deployment's 192 icon for `sw.js` + `offline.html`. Installed phones keep the OLD icon until the app is removed and re-added to the home screen.
+
 ## Auto-update for installed PWAs (no force-quit)
 iOS suspends/resumes an installed PWA instead of reloading it, so a new deploy never showed until the app was force-quit.
 `components/UpdateWatcher.tsx` (rendered in `layout.tsx`, a static flex child above the nav) fixes that: each build is stamped with

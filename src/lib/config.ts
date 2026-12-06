@@ -13,6 +13,13 @@ export const CURRENT_SEASON = 2026
 export const LEAGUE_ID = process.env.NEXT_PUBLIC_LEAGUE_ID ?? 'fart-f1'
 export const LEAGUE_NAME = process.env.NEXT_PUBLIC_LEAGUE_NAME ?? 'FART-F1'
 
+/** Which pool this deployment is, for branding (home-screen icon + app name).
+ *  FART A is recognised by its schema, id or name; everything else is FART E. */
+export const LEAGUE_LETTER: 'a' | 'e' =
+  process.env.NEXT_PUBLIC_SUPABASE_SCHEMA === 'fart_a' || /fart[-_ ]?a\b/i.test(`${LEAGUE_ID} ${LEAGUE_NAME}`) ? 'a' : 'e'
+export const LEAGUE_SHORT_NAME = `FART ${LEAGUE_LETTER.toUpperCase()}`
+export const leagueIcon = (kind: '32' | '192' | '512' | 'apple' | 'maskable') => `/icons/${LEAGUE_LETTER}-${kind}.png`
+
 /** Postgres schema this pool's tables live in. Defaults to `public` (the original
  *  pool). A second pool can share one Supabase project by living in its own schema
  *  (e.g. `pool2`) — set NEXT_PUBLIC_SUPABASE_SCHEMA on that deployment. Used by both
